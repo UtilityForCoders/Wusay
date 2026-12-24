@@ -1,0 +1,12 @@
+# Ejecutable compilado: se publica como release, no va en el repositorio
+*.exe
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# PyInstaller
+build/
+dist/
+*.spec

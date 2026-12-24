@@ -1,0 +1,4 @@
+faster-whisper>=1.2
+PyAudioWPatch>=0.2.12
+numpy
+pywebview>=6

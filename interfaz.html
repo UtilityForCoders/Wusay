@@ -1,0 +1,612 @@
+﻿<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Transcriptor</title>
+<style>
+  :root {
+    --texto: #F3F5F8; --texto-2: #C9CED8; --texto-3: #B4BAC6;
+    --linea: rgba(255,255,255,.14); --linea-suave: rgba(255,255,255,.08);
+  }
+  * { box-sizing: border-box; }
+  /* La ventana no tiene marco. El panel la ocupa entera, sin esquinas propias: las redondea Windows
+     (ver _esquinas en interfaz.py), así no hay dos fondos distintos asomando en las esquinas. */
+  html, body { height: 100%; margin: 0; background: #090B10; }
+  body {
+    overflow: hidden; color: var(--texto); user-select: none;
+    font: 14px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:disabled { cursor: default; opacity: .5; }
+  button:focus-visible, h1:focus-visible { outline: 2px solid rgba(255,255,255,.7); outline-offset: 2px; }
+
+  /* El panel de cristal: translúcido, desenfoca lo que tiene detrás y lleva un brillo en el borde superior. */
+  .cristal {
+    background: rgba(255,255,255,.07);
+    -webkit-backdrop-filter: blur(28px) saturate(170%); backdrop-filter: blur(28px) saturate(170%);
+    border: 1px solid rgba(255,255,255,.16);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.28), inset 0 -1px 0 rgba(255,255,255,.05), 0 24px 60px rgba(0,0,0,.45);
+  }
+  .ventana {
+    height: 100%; display: flex; overflow: hidden; position: relative;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.22);
+    background: #090B10;
+  }
+  /* Luces de fondo: tres manchas de color que se desplazan despacio y rebotan en los bordes (ver «luces» en el script). */
+  .luces { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+  .luces i { position: absolute; left: 0; top: 0; border-radius: 50%; will-change: transform; }
+  .lateral, .principal { position: relative; z-index: 1; }
+  /* Zonas desde las que se arrastra la ventana (pywebview las reconoce por esta clase). */
+  .pywebview-drag-region { cursor: default; }
+  .pywebview-drag-region > span, #subtitulo { pointer-events: none; }
+  #tirador { position: absolute; right: 0; bottom: 0; width: 20px; height: 20px; cursor: nwse-resize; touch-action: none; }
+
+  /* Historial */
+  .lateral { width: 256px; flex-shrink: 0; padding: 22px 12px 16px; display: flex; flex-direction: column; gap: 12px;
+             background: rgba(0,0,0,.22); border-right: 1px solid rgba(255,255,255,.10); }
+  .lateral-cabecera { display: flex; align-items: center; justify-content: space-between; padding: 0 6px 0 14px; }
+  .lateral-cabecera span { font-size: 13px; font-weight: 600; color: var(--texto-3); }
+  #lista { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding: 0 4px; }
+  .sesion { text-align: left; padding: 11px 12px; border-radius: 14px; border: 1px solid transparent; background: transparent;
+            display: flex; flex-direction: column; gap: 3px; flex-shrink: 0; }
+  .sesion:hover { background: rgba(255,255,255,.05); }
+  .sesion.activa { background: rgba(255,255,255,.10); border-color: var(--linea); }
+  .sesion b { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sesion small { font-size: 12px; color: var(--texto-3); }
+  .vacio { padding: 8px 14px; font-size: 13px; color: var(--texto-3); }
+
+  /* Zona principal */
+  .principal { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+  .cabecera { padding: 14px 16px 14px 32px; display: flex; flex-direction: column; gap: 6px; border-bottom: 1px solid var(--linea-suave); }
+  .fila { display: flex; align-items: center; gap: 16px; min-height: 40px; }
+  .fila .hueco { align-self: stretch; }
+  .controles-ventana { display: flex; gap: 2px; flex-shrink: 0; }
+  .controles-ventana button { width: 44px; height: 36px; border-radius: 12px; border: 0; background: transparent; color: var(--texto-2);
+                              display: flex; align-items: center; justify-content: center; }
+  .controles-ventana button:hover { background: rgba(255,255,255,.12); color: var(--texto); }
+  .controles-ventana #cerrar:hover { background: #C42B1C; color: #fff; }
+  h1 { margin: 0; min-width: 0; font-size: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+       border-radius: 6px; user-select: text; cursor: text; }
+  #subtitulo { flex: 1; min-width: 0; font-size: 13px; color: var(--texto-3); min-height: 18px; font-variant-numeric: tabular-nums; }
+  .acciones { display: flex; gap: 8px; flex-shrink: 0; padding-right: 12px; }
+  .boton { height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid var(--linea); background: rgba(255,255,255,.06);
+           font-size: 14px; font-weight: 500; }
+  .boton:hover:not(:disabled) { background: rgba(255,255,255,.12); }
+  .boton.icono { width: 44px; padding: 0; display: flex; align-items: center; justify-content: center; }
+  .boton.claro { background: transparent; }
+
+  #texto { flex: 1; min-height: 0; overflow-y: auto; padding: 22px 32px; display: flex; flex-direction: column; gap: 16px; user-select: text; }
+  #texto::before { content: ""; margin-top: auto; }  /* el texto se apoya abajo, junto a los controles */
+  .parrafo { display: flex; gap: 18px; }
+  .parrafo time { width: 48px; flex-shrink: 0; font-size: 13px; line-height: 26px; color: var(--texto-3); font-variant-numeric: tabular-nums; }
+  .parrafo p { margin: 0; font-size: 16px; line-height: 1.6; color: var(--texto-2); }
+  .parrafo.reciente p { color: var(--texto); }
+  .bienvenida { margin: auto; text-align: center; max-width: 420px; display: flex; flex-direction: column; gap: 8px; user-select: none; }
+  .bienvenida b { font-size: 18px; font-weight: 600; }
+  .bienvenida span { font-size: 14px; color: var(--texto-3); }
+
+  #aviso { margin: 0 32px 10px; font-size: 13px; color: var(--texto-3); min-height: 18px; }
+
+  /* Barra de controles */
+  .barra { margin: 0 20px 20px; padding: 12px 14px; border-radius: 34px; background: rgba(0,0,0,.26); border: 1px solid rgba(255,255,255,.12);
+           display: flex; align-items: center; gap: 14px; }
+  #escuchar { height: 48px; min-width: 132px; padding: 0 26px; border-radius: 24px; font-size: 16px; font-weight: 600;
+              background: #F3F5F8; border: 1px solid #F3F5F8; color: #0B0D12; }
+  #escuchar:hover:not(:disabled) { background: #fff; }
+  #escuchar.activo { background: rgba(255,255,255,.10); border-color: rgba(255,255,255,.34); color: var(--texto); }
+  #escuchar.activo:hover:not(:disabled) { background: rgba(255,255,255,.16); }
+  .modos { display: flex; padding: 4px; border-radius: 22px; background: rgba(0,0,0,.28); border: 1px solid rgba(255,255,255,.10); }
+  .modos button { height: 44px; padding: 0 16px; border-radius: 18px; border: 0; font-size: 14px; font-weight: 500; background: transparent; color: var(--texto-3); }
+  .modos button[aria-pressed="true"] { background: rgba(255,255,255,.16); color: var(--texto); }
+  .hueco { flex: 1; }
+  /* Barras de sonido: cada una es una medida real del volumen captado (las más recientes a la derecha). */
+  #niveles { display: flex; align-items: center; gap: 3px; height: 32px; padding: 0 6px; visibility: hidden; }
+  #niveles.visible { visibility: visible; }
+  #niveles i { width: 3px; height: 3px; border-radius: 2px; background: var(--texto-2); transition: height .09s linear; }
+  @media (prefers-reduced-motion: reduce) { #niveles i { transition: none; } }
+
+  /* Ajustes */
+  #ajustes { position: absolute; right: 20px; bottom: 104px; width: 320px; padding: 18px; border-radius: 24px; display: flex; flex-direction: column; gap: 10px;
+             background: rgba(22,27,38,.97); }
+  #ajustes[hidden] { display: none; }
+  #ajustes h2 { margin: 0 4px; font-size: 14px; font-weight: 600; }
+  #ajustes p { margin: 0 4px; font-size: 12px; color: var(--texto-3); }
+  .modelo { flex-shrink: 0; text-align: left; padding: 9px 12px; border-radius: 12px; border: 1px solid transparent; background: transparent;
+            display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+  .modelo:hover { background: rgba(255,255,255,.06); }
+  .modelo[aria-pressed="true"] { background: rgba(255,255,255,.12); border-color: var(--linea); }
+  .modelo small { font-size: 12px; color: var(--texto-3); }
+
+  ::-webkit-scrollbar { width: 10px; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.16); border-radius: 5px; border: 2px solid transparent; background-clip: padding-box; }
+  ::-webkit-scrollbar-track { background: transparent; }
+</style>
+</head>
+<body>
+<div class="ventana">
+  <div class="luces" aria-hidden="true"></div>
+  <nav class="lateral" aria-label="Sesiones">
+    <div class="lateral-cabecera pywebview-drag-region">
+      <span>Sesiones</span>
+      <button class="boton icono claro" id="nueva" aria-label="Nueva sesión" title="Nueva sesión">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>
+      </button>
+    </div>
+    <div id="lista"></div>
+  </nav>
+
+  <main class="principal">
+    <header class="cabecera pywebview-drag-region">
+      <div class="fila pywebview-drag-region">
+        <h1 id="titulo" spellcheck="false"></h1>
+        <div class="hueco pywebview-drag-region"></div>
+        <div class="controles-ventana">
+          <button id="minimizar" aria-label="Minimizar" title="Minimizar">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M2.5 7h9"></path></svg>
+          </button>
+          <button id="cerrar" aria-label="Cerrar" title="Cerrar">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M3 3l8 8"></path><path d="M11 3l-8 8"></path></svg>
+          </button>
+        </div>
+      </div>
+      <div class="fila pywebview-drag-region">
+        <div id="subtitulo"></div>
+        <div class="acciones">
+          <button class="boton" id="copiar">Copiar</button>
+          <button class="boton" id="guardar">Guardar</button>
+          <button class="boton" id="eliminar">Eliminar</button>
+        </div>
+      </div>
+    </header>
+
+    <div id="texto"></div>
+    <div id="aviso" role="status"></div>
+
+    <div id="ajustes" class="cristal" hidden>
+      <h2 id="ajustes-titulo"></h2>
+      <div id="modelos" style="display:flex;flex-direction:column;gap:2px;flex-shrink:0"></div>
+      <p>Cada modelo se descarga la primera vez que se usa. El cambio se aplica la próxima vez que pulses Escuchar.</p>
+    </div>
+
+    <div class="barra">
+      <button id="escuchar">Escuchar</button>
+      <div class="modos" role="group" aria-label="Tipo de audio">
+        <button id="modo-voz" aria-pressed="true">Voz</button>
+        <button id="modo-musica" aria-pressed="false">Música</button>
+      </div>
+      <div id="niveles" aria-hidden="true"></div>
+      <div class="hueco"></div>
+      <button class="boton claro" id="idioma" title="Idioma del audio">Español</button>
+      <button class="boton icono claro" id="abrir-ajustes" aria-label="Ajustes" title="Ajustes" aria-expanded="false">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h10"></path><path d="M18 7h2"></path><circle cx="16" cy="7" r="2"></circle><path d="M4 17h2"></path><path d="M10 17h10"></path><circle cx="8" cy="17" r="2"></circle></svg>
+      </button>
+    </div>
+  </main>
+  <div id="tirador" title="Arrastra para cambiar el tamaño"></div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const IDIOMAS = [["es", "Español"], ["en", "Inglés"], [null, "Detectar idioma"]];
+const NOTAS_MODELO = { "tiny": "el más rápido", "base": "rápido", "small": "equilibrado", "medium": "preciso, lento", "large-v3-turbo": "el más preciso" };
+
+let api = null;
+let config = { modo: "voz", idioma: "es", modelo_voz: "small", modelo_musica: "large-v3-turbo" };
+let modelos = [];
+let sesiones = [];        // resúmenes para el historial
+let actual = null;        // sesión que se está viendo (con sus párrafos)
+const deEstaVez = new Set();   // sesiones creadas o grabadas desde que se abrió el programa
+let grabacion = null;     // { id, fase: "cargando" | "escuchando" | "terminando", inicio, base, dispositivo }
+
+/* ---------- utilidades ---------- */
+function reloj(segundos) {
+  segundos = Math.max(0, Math.floor(segundos));
+  const h = Math.floor(segundos / 3600), m = Math.floor(segundos % 3600 / 60), s = segundos % 60;
+  const dos = (n) => String(n).padStart(2, "0");
+  return h ? `${h}:${dos(m)}:${dos(s)}` : `${dos(m)}:${dos(s)}`;
+}
+function duracionCorta(segundos) {
+  const minutos = Math.round(segundos / 60);
+  if (segundos < 60) return `${Math.round(segundos)} s`;
+  return minutos < 60 ? `${minutos} min` : `${Math.floor(minutos / 60)} h ${minutos % 60} min`;
+}
+function fechaCorta(iso) {
+  const fecha = new Date(iso), hoy = new Date();
+  const dias = Math.round((new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate()) - new Date(fecha.getFullYear(), fecha.getMonth(), fecha.getDate())) / 86400000);
+  const hora = fecha.toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
+  if (dias === 0) return `Hoy · ${hora}`;
+  if (dias === 1) return `Ayer · ${hora}`;
+  return fecha.toLocaleDateString("es", { day: "numeric", month: "short" });
+}
+function transcurrido() {
+  if (!grabacion) return actual ? (actual.duracion || 0) : 0;
+  return grabacion.base + (grabacion.fin || Date.now() - grabacion.inicio) / 1000;
+}
+function avisar(mensaje) { $("aviso").textContent = mensaje || ""; }
+
+/* ---------- pintar ---------- */
+function pintarLista() {
+  const lista = $("lista");
+  lista.textContent = "";
+  if (!sesiones.length) {
+    const vacio = document.createElement("div");
+    vacio.className = "vacio";
+    vacio.textContent = "Aquí aparecerán tus transcripciones.";
+    lista.append(vacio);
+  }
+  for (const sesion of sesiones) {
+    const boton = document.createElement("button");
+    boton.className = "sesion" + (actual && actual.id === sesion.id ? " activa" : "");
+    const titulo = document.createElement("b"), detalle = document.createElement("small");
+    titulo.textContent = sesion.titulo;
+    const enCurso = grabacion && grabacion.id === sesion.id;
+    detalle.textContent = fechaCorta(sesion.creado) + " · " + (enCurso ? "en curso" : sesion.duracion ? duracionCorta(sesion.duracion) : "vacía");
+    boton.append(titulo, detalle);
+    boton.onclick = () => abrir(sesion.id);
+    lista.append(boton);
+  }
+}
+
+function pintarCabecera() {
+  const titulo = $("titulo");
+  if (document.activeElement !== titulo) titulo.textContent = actual ? actual.titulo : "Transcriptor";
+  titulo.contentEditable = actual ? "plaintext-only" : "false";
+  const conTexto = !!(actual && actual.parrafos.length);
+  $("copiar").disabled = $("guardar").disabled = !conTexto;
+  $("eliminar").disabled = !actual || (grabacion && grabacion.id === actual.id);
+  pintarSubtitulo();
+}
+
+function pintarSubtitulo() {
+  let texto = "";
+  const aqui = grabacion && actual && grabacion.id === actual.id;
+  if (aqui && grabacion.fase === "terminando") texto = "Terminando de transcribir lo pendiente…";
+  else if (aqui && grabacion.fase === "cargando") texto = `Escuchando · ${reloj(transcurrido())} · cargando el modelo, ya se está grabando`;
+  else if (aqui) texto = `Escuchando · ${reloj(transcurrido())}` + (grabacion.dispositivo ? ` · ${grabacion.dispositivo}` : "");
+  else if (actual && actual.duracion) texto = `En pausa · ${reloj(actual.duracion)} transcritos`;
+  else if (actual) texto = "Lista para escuchar";
+  else texto = "Transcribe en local lo que suena en tu equipo";
+  $("subtitulo").textContent = texto;
+}
+
+function nodoParrafo(parrafo) {
+  const fila = document.createElement("div"), hora = document.createElement("time"), texto = document.createElement("p");
+  fila.className = "parrafo";
+  hora.textContent = reloj(parrafo.t);
+  texto.textContent = parrafo.texto;
+  fila.append(hora, texto);
+  return fila;
+}
+
+function pintarTexto() {
+  const caja = $("texto");
+  caja.textContent = "";
+  if (!actual || !actual.parrafos.length) {
+    const bienvenida = document.createElement("div"), fuerte = document.createElement("b"), nota = document.createElement("span");
+    bienvenida.className = "bienvenida";
+    const aqui = grabacion && actual && grabacion.id === actual.id;
+    fuerte.textContent = aqui ? "Escuchando" : "Pulsa Escuchar y reproduce algo";
+    nota.textContent = aqui ? "El texto aparecerá aquí al terminar cada frase." : "Un video, una llamada, una clase: lo que suene en el equipo se convierte en texto. Nada sale a internet.";
+    bienvenida.append(fuerte, nota);
+    caja.append(bienvenida);
+    return;
+  }
+  for (const parrafo of actual.parrafos) caja.append(nodoParrafo(parrafo));
+  marcarReciente();
+  caja.scrollTop = caja.scrollHeight;
+}
+
+function marcarReciente() {
+  const filas = $("texto").querySelectorAll(".parrafo");
+  const aqui = grabacion && actual && grabacion.id === actual.id;
+  filas.forEach((fila, i) => fila.classList.toggle("reciente", aqui && i === filas.length - 1));
+}
+
+function pintarControles() {
+  const boton = $("escuchar");
+  boton.textContent = grabacion ? "Detener" : "Escuchar";
+  boton.classList.toggle("activo", !!grabacion);
+  boton.disabled = !!(grabacion && grabacion.fase === "terminando");
+  $("modo-voz").setAttribute("aria-pressed", config.modo === "voz");
+  $("modo-musica").setAttribute("aria-pressed", config.modo === "musica");
+  $("modo-voz").disabled = $("modo-musica").disabled = $("idioma").disabled = !!grabacion;
+  $("idioma").textContent = (IDIOMAS.find(([codigo]) => codigo === config.idioma) || IDIOMAS[0])[1];
+  $("nueva").disabled = !!grabacion;
+  $("niveles").classList.toggle("visible", !!grabacion && grabacion.fase !== "terminando");
+
+  const clave = config.modo === "musica" ? "modelo_musica" : "modelo_voz";
+  $("ajustes-titulo").textContent = config.modo === "musica" ? "Modelo para música" : "Modelo para voz";
+  const caja = $("modelos");
+  caja.textContent = "";
+  for (const modelo of modelos) {
+    const opcion = document.createElement("button"), nombre = document.createElement("span"), nota = document.createElement("small");
+    opcion.className = "modelo";
+    opcion.setAttribute("aria-pressed", config[clave] === modelo);
+    nombre.textContent = modelo;
+    nota.textContent = NOTAS_MODELO[modelo] || "";
+    opcion.append(nombre, nota);
+    opcion.onclick = async () => { config = await api.configurar({ [clave]: modelo }); pintarControles(); };
+    caja.append(opcion);
+  }
+}
+
+function pintarTodo() { pintarLista(); pintarCabecera(); pintarTexto(); pintarControles(); }
+
+/* ---------- acciones ---------- */
+async function abrir(id) {
+  const sesion = await api.abrir(id);
+  if (sesion) { actual = sesion; avisar(""); pintarTodo(); }
+}
+
+$("escuchar").onclick = async () => {
+  if (grabacion) {
+    if (grabacion.fase === "terminando") return;
+    grabacion.fase = "terminando";
+    grabacion.fin = Date.now() - grabacion.inicio;   // el reloj se queda quieto
+    await api.detener();
+    pintarCabecera(); pintarControles();
+    return;
+  }
+  avisar("");
+  // Se sigue en la sesión abierta solo si está vacía o es de esta vez; una sesión antigua no se toca:
+  // Escuchar abre una nueva, y así el historial se va llenando solo.
+  const seguir = actual && (deEstaVez.has(actual.id) || !(actual.parrafos.length || actual.duracion));
+  // «grabacion» se fija antes de llamar a Python: si la captura falla al instante, el aviso de error
+  // llega antes que la respuesta y tiene que encontrar algo que cancelar.
+  const marca = grabacion = { id: seguir ? actual.id : null, fase: "cargando", inicio: Date.now(), base: 0, dispositivo: "" };
+  pintarControles();
+  const sesion = await api.iniciar(seguir ? actual.id : null);
+  deEstaVez.add(sesion.id);
+  actual = sesion;
+  if (grabacion === marca) { grabacion.id = sesion.id; grabacion.base = sesion.duracion || 0; }
+  if (!sesiones.some((s) => s.id === sesion.id)) sesiones.unshift({ id: sesion.id, titulo: sesion.titulo, creado: sesion.creado, duracion: sesion.duracion });
+  pintarTodo();
+};
+
+$("nueva").onclick = async () => {
+  actual = await api.crear();
+  deEstaVez.add(actual.id);
+  sesiones.unshift({ id: actual.id, titulo: actual.titulo, creado: actual.creado, duracion: 0 });
+  avisar("");
+  pintarTodo();
+};
+
+$("modo-voz").onclick = async () => { config = await api.configurar({ modo: "voz" }); pintarControles(); };
+$("modo-musica").onclick = async () => { config = await api.configurar({ modo: "musica" }); pintarControles(); };
+$("idioma").onclick = async () => {
+  const i = IDIOMAS.findIndex(([codigo]) => codigo === config.idioma);
+  config = await api.configurar({ idioma: IDIOMAS[(i + 1) % IDIOMAS.length][0] });
+  pintarControles();
+};
+
+$("abrir-ajustes").onclick = (evento) => {
+  evento.stopPropagation();
+  const panel = $("ajustes");
+  panel.hidden = !panel.hidden;
+  $("abrir-ajustes").setAttribute("aria-expanded", !panel.hidden);
+};
+document.addEventListener("click", (evento) => {
+  if (!$("ajustes").hidden && !$("ajustes").contains(evento.target)) {
+    $("ajustes").hidden = true;
+    $("abrir-ajustes").setAttribute("aria-expanded", "false");
+  }
+});
+
+function textoPlano() { return actual.parrafos.map((p) => p.texto).join("\n\n"); }
+function confirmarEn(boton, texto) {
+  const original = boton.dataset.original || boton.textContent;
+  boton.dataset.original = original;
+  boton.textContent = texto;
+  clearTimeout(boton._temporizador);
+  boton._temporizador = setTimeout(() => { boton.textContent = original; delete boton.dataset.confirmar; }, 2500);
+}
+
+$("copiar").onclick = () => {
+  const area = document.createElement("textarea");
+  area.value = textoPlano();
+  area.style.cssText = "position:fixed;opacity:0";
+  document.body.append(area);
+  area.select();
+  const hecho = document.execCommand("copy");
+  area.remove();
+  confirmarEn($("copiar"), hecho ? "Copiado" : "No se pudo");
+};
+
+$("guardar").onclick = async () => {
+  const ruta = await api.guardar(actual.id);
+  if (ruta) avisar(`Guardado en ${ruta}`);
+};
+
+$("eliminar").onclick = async () => {
+  const boton = $("eliminar");
+  if (!boton.dataset.confirmar) {       // primer clic: pide confirmación en el propio botón
+    boton.dataset.confirmar = "1";
+    confirmarEn(boton, "¿Eliminar?");
+    return;
+  }
+  clearTimeout(boton._temporizador);
+  boton.textContent = boton.dataset.original;
+  delete boton.dataset.confirmar;
+  sesiones = await api.eliminar(actual.id);
+  actual = sesiones.length ? await api.abrir(sesiones[0].id) : null;
+  pintarTodo();
+};
+
+const titulo = $("titulo");
+titulo.addEventListener("keydown", (evento) => {
+  if (evento.key === "Enter") { evento.preventDefault(); titulo.blur(); }
+  if (evento.key === "Escape") { titulo.textContent = actual ? actual.titulo : ""; titulo.blur(); }
+});
+titulo.addEventListener("blur", async () => {
+  if (!actual) return;
+  const nuevo = titulo.textContent.replace(/\s+/g, " ").trim();
+  if (nuevo && nuevo !== actual.titulo) {
+    actual.titulo = nuevo.slice(0, 80);
+    sesiones = await api.renombrar(actual.id, actual.titulo);
+  }
+  titulo.textContent = actual.titulo;
+  titulo.scrollLeft = 0;
+  pintarLista();
+});
+
+/* ---------- la ventana: minimizar, cerrar, cambiar de tamaño ---------- */
+$("minimizar").onclick = () => api.minimizar();
+$("cerrar").onclick = () => api.cerrar();
+const tirador = $("tirador");
+let arrastre = null;
+tirador.addEventListener("pointerdown", async (evento) => {
+  tirador.setPointerCapture(evento.pointerId);
+  arrastre = { x: evento.screenX, y: evento.screenY, pendiente: null, enviando: false };
+  await api.empezar_redimension();
+});
+tirador.addEventListener("pointermove", (evento) => {
+  if (!arrastre) return;
+  arrastre.pendiente = [(evento.screenX - arrastre.x) * devicePixelRatio, (evento.screenY - arrastre.y) * devicePixelRatio];
+  if (arrastre.enviando) return;          // una llamada a la vez: se envía siempre la posición más reciente
+  arrastre.enviando = true;
+  (async () => {
+    while (arrastre && arrastre.pendiente) {
+      const [dx, dy] = arrastre.pendiente;
+      arrastre.pendiente = null;
+      await api.redimensionar(dx, dy, devicePixelRatio);
+    }
+    if (arrastre) arrastre.enviando = false;
+  })();
+});
+const soltar = () => { arrastre = null; };
+tirador.addEventListener("pointerup", soltar);
+tirador.addEventListener("pointercancel", soltar);
+
+/* ---------- avisos que manda Python ---------- */
+function recibir(evento) {
+  if (evento.tipo === "texto") {
+    if (!actual || actual.id !== evento.id) return;
+    const caja = $("texto"), abajo = caja.scrollHeight - caja.scrollTop - caja.clientHeight < 80;
+    const eraVacia = !actual.parrafos.length;
+    actual.parrafos[evento.indice] = evento.parrafo;
+    if (eraVacia) { pintarTexto(); pintarCabecera(); return; }
+    const filas = caja.querySelectorAll(".parrafo");
+    if (filas[evento.indice]) filas[evento.indice].querySelector("p").textContent = evento.parrafo.texto;
+    else caja.append(nodoParrafo(evento.parrafo));
+    marcarReciente();
+    if (abajo) caja.scrollTop = caja.scrollHeight;   // solo sigue el texto si ya estabas al final
+  } else if (evento.tipo === "estado") {
+    if (evento.estado === "cargando" && grabacion) grabacion.fase = "cargando";
+    if (evento.estado === "escuchando" && grabacion && grabacion.fase !== "terminando") {
+      grabacion.fase = "escuchando";
+      grabacion.dispositivo = evento.dispositivo || "";
+    }
+    if (evento.estado === "detenido") {
+      const id = grabacion && grabacion.id;
+      grabacion = null;
+      sesiones = evento.sesiones || sesiones;
+      const resumen = sesiones.find((s) => s.id === id);
+      if (actual && resumen && actual.id === id) actual.duracion = resumen.duracion;
+      avisar(evento.error ? `No se pudo escuchar: ${evento.error}` : "");
+      pintarTodo();
+      return;
+    }
+    pintarCabecera(); pintarControles(); pintarLista();
+  } else if (evento.tipo === "aviso") {
+    avisar(evento.mensaje);
+  }
+}
+
+setInterval(() => { if (grabacion && grabacion.fase !== "terminando") pintarSubtitulo(); }, 1000);
+
+/* Barras de sonido: se pregunta a Python el volumen captado y se añade una barra por medida.
+   Con silencio se quedan planas; no hay animación que no venga del audio real. */
+const BARRAS = 14;
+const barras = [];
+for (let i = 0; i < BARRAS; i++) barras.push($("niveles").appendChild(document.createElement("i")));
+const medidas = new Array(BARRAS).fill(0);
+let midiendo = false;
+setInterval(async () => {
+  const activo = grabacion && grabacion.fase !== "terminando";
+  if (!activo) { if (medidas.some((m) => m)) { medidas.fill(0); barras.forEach((b) => { b.style.height = "3px"; }); } return; }
+  if (midiendo) return;
+  midiendo = true;
+  try {
+    const nivel = await api.nivel();
+    medidas.push(Math.min(1, Math.pow(Math.max(0, nivel) / 0.35, 0.7)));   // curva suave: la voz normal llena media barra
+    medidas.shift();
+    barras.forEach((b, i) => { b.style.height = `${3 + Math.round(medidas[i] * 29)}px`; });
+  } finally { midiendo = false; }
+}, 90);
+
+/* ---------- luces de fondo ---------- */
+/* Cada luz avanza en línea recta, muy despacio, y rebota cuando su centro toca un borde de la ventana.
+   Si el sistema pide reducir el movimiento, se quedan quietas. */
+const luces = [
+  { color: "rgba(56,104,196,.50)", tamano: 1100, x: .12, y: .80, vx: 12, vy: -8 },
+  { color: "rgba(18,140,128,.42)", tamano: 980,  x: .88, y: .16, vx: -10, vy: 11 },
+  { color: "rgba(196,128,48,.22)", tamano: 760,  x: .50, y: .98, vx: 8, vy: -12 },
+].map((luz) => {
+  const nodo = document.querySelector(".luces").appendChild(document.createElement("i"));
+  nodo.style.width = nodo.style.height = `${luz.tamano}px`;
+  nodo.style.background = `radial-gradient(circle, ${luz.color}, transparent 68%)`;
+  return { ...luz, nodo, colocada: false };
+});
+const quieto = matchMedia("(prefers-reduced-motion: reduce)");
+let ultimoCuadro = 0;
+function moverLuces(ahora) {
+  const ancho = innerWidth, alto = innerHeight;
+  const dt = Math.min(0.1, (ahora - ultimoCuadro) / 1000) || 0;   // segundos; con tope, por si la ventana estuvo oculta
+  ultimoCuadro = ahora;
+  for (const luz of luces) {
+    if (!luz.colocada) { luz.x *= ancho; luz.y *= alto; luz.colocada = true; }
+    if (!quieto.matches) {
+      luz.x += luz.vx * dt; luz.y += luz.vy * dt;
+      if (luz.x < 0 || luz.x > ancho) { luz.vx = -luz.vx; luz.x = Math.max(0, Math.min(ancho, luz.x)); }
+      if (luz.y < 0 || luz.y > alto) { luz.vy = -luz.vy; luz.y = Math.max(0, Math.min(alto, luz.y)); }
+    }
+    luz.nodo.style.transform = `translate(${luz.x - luz.tamano / 2}px, ${luz.y - luz.tamano / 2}px)`;
+  }
+  requestAnimationFrame(moverLuces);
+}
+requestAnimationFrame(moverLuces);
+
+/* ---------- arranque ---------- */
+async function arrancar(conexion) {
+  api = conexion;
+  const inicial = await api.estado_inicial();
+  config = inicial.config; modelos = inicial.modelos; sesiones = inicial.sesiones;
+  actual = sesiones.length ? await api.abrir(sesiones[0].id) : null;
+  pintarTodo();
+}
+
+/* Sin Python detrás (al abrir este archivo en un navegador) se usan datos de ejemplo, para revisar el diseño. */
+function apiDeEjemplo() {
+  const datos = [
+    { id: "a", titulo: "El oficio del café", creado: new Date().toISOString(), duracion: 134, parrafos: [
+      { t: 42, texto: "Empecé tostando en la cocina de mi abuela, con una sartén vieja y sin saber nada de curvas ni de tiempos." },
+      { t: 75, texto: "Lo primero que aprendí es que el agua importa tanto como el grano." },
+      { t: 118, texto: "Si la temperatura pasa de noventa y seis grados, el café se amarga y pierde todo lo que lo hacía distinto." }] },
+    { id: "b", titulo: "Reunión de planificación", creado: new Date(Date.now() - 4e7).toISOString(), duracion: 2880, parrafos: [] },
+    { id: "c", titulo: "Clase de estadística 7", creado: new Date(Date.now() - 1.1e8).toISOString(), duracion: 4320, parrafos: [] },
+  ];
+  const resumen = () => datos.map(({ id, titulo, creado, duracion }) => ({ id, titulo, creado, duracion }));
+  return {
+    estado_inicial: async () => ({ config, sesiones: resumen(), modelos: ["tiny", "base", "small", "medium", "large-v3-turbo"] }),
+    abrir: async (id) => datos.find((s) => s.id === id) || null,
+    crear: async () => { const s = { id: String(Date.now()), titulo: "Sesión nueva", creado: new Date().toISOString(), duracion: 0, parrafos: [] }; datos.unshift(s); return s; },
+    renombrar: async (id, t) => { datos.find((s) => s.id === id).titulo = t; return resumen(); },
+    eliminar: async (id) => { datos.splice(datos.findIndex((s) => s.id === id), 1); return resumen(); },
+    configurar: async (cambios) => Object.assign(config, cambios),
+    iniciar: async (id) => { const s = datos.find((x) => x.id === id) || datos[0]; setTimeout(() => recibir({ tipo: "estado", estado: "escuchando", dispositivo: "Altavoces (Realtek)" }), 400); return s; },
+    detener: async () => setTimeout(() => recibir({ tipo: "estado", estado: "detenido", sesiones: resumen() }), 300),
+    guardar: async () => null,
+    nivel: async () => (grabacion ? Math.abs(Math.sin(Date.now() / 300)) * 0.15 * (Date.now() % 4000 < 2600 ? 1 : 0) : 0),
+    minimizar: async () => null, cerrar: async () => null, empezar_redimension: async () => null, redimensionar: async () => null,
+  };
+}
+
+if (window.pywebview && window.pywebview.api) arrancar(window.pywebview.api);
+else {
+  let listo = false;
+  window.addEventListener("pywebviewready", () => { listo = true; arrancar(window.pywebview.api); });
+  setTimeout(() => { if (!listo && !window.pywebview) arrancar(apiDeEjemplo()); }, 800);
+}
+</script>
+</body>
+</html>
